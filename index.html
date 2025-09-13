@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ClickBus Intelligence</title>
+  <style>
+    :root { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial; }
+    body { margin: 0; background:#0b0f19; color:#f5f7fb; }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+    /* Card principal claro (pedido: #e8dcf4) */
+    .card { background:#e8dcf4; border:1px solid #d6c6ea; border-radius:16px; padding: 1.25rem; color:#0b0f19; }
+    h1 { font-size: clamp(1.6rem,2.2vw,2.2rem); margin: 0 0 1rem; color:#0b0f19; }
+    p.muted { color:#2b2f3a; margin: .25rem 0 1.25rem; }
+
+    label { display:block; font-weight:700; margin:.75rem 0 .35rem; color:#1d2030; }
+    input { width:100%; padding:.7rem .85rem; border-radius:12px; border:1px solid #c7b6df; background:#ffffff; color:#0b0f19; outline:none; }
+    input:focus { border-color:#500E89; box-shadow:0 0 0 .18rem rgba(80,14,137,.15) }
+    .row { display:grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    /* Botão na cor pedida */
+    .btn { appearance:none; cursor:pointer; padding:.9rem 1.1rem; border-radius:12px; border:1px solid #500E89; background:#500E89; color:#ffffff; font-weight:800; width:100%; margin-top:1rem }
+    .btn:disabled { opacity:.6; cursor:not-allowed; }
+
+    /* Caixa de saída mantendo contraste dentro do card claro */
+    .out { margin-top:1rem; padding:1rem; border-radius:12px; background:#ffffff; border:1px solid #d6c6ea; color:#0b0f19; }
+    .kvs { display:grid; grid-template-columns: 1fr 1fr; gap:.75rem; margin-top:.25rem }
+    .kv { background:#f7f2fd; border:1px solid #e0d3f3; border-radius:10px; padding:.75rem }
+    .kv .k { color:#3b3f4c; font-size:.9rem }
+    .kv .v { font-weight:900; font-size:1.15rem; margin-top:.15rem; color:#0b0f19; }
+    .err { color:#b00020; white-space:pre-wrap; }
+    .footer { color:#2b2f3a; font-size:.9rem; margin-top:1rem; }
+    .small { font-size:.95rem; color:#3b3f4c }
+    code { background:#f7f2fd; border:1px solid #e0d3f3; padding:.2rem .4rem; border-radius:6px; color:#0b0f19; }
+    details > summary { cursor: pointer; }
+    @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>ClickBus Intelligence</h1>
+      <p class="muted">Informe os parâmetros e calcule a probabilidade de compra <em>ida + volta</em>. Este app consome sua API FastAPI no Render.</p>
+
+      <div class="row">
+        <div>
+          <label for="fk_contact">Id do cliente</label>
+          <input id="fk_contact" placeholder="ex.: 12345" autocomplete="off" />
+        </div>
+        <div>
+          <label for="company">Viação da viagem de ida</label>
+          <input id="company" placeholder="ex.: x" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="origin">Origem da viagem de ida</label>
+        <input id="origin" placeholder="ex.: GYN" autocomplete="off" />
+        </div>
+        <div>
+          <label for="dest">Destino da viagem de ida</label>
+          <input id="dest" placeholder="ex.: RIO" autocomplete="off" />
+        </div>
+      </div>
+
+      <label for="threshold">Limiar (threshold) para rótulo 0/1</label>
+      <input id="threshold" type="number" step="0.01" min="0" max="1" value="0.5" />
+
+      <button id="btn" class="btn">Calcular Probabilidade</button>
+
+      <div id="out" class="out" hidden>
+        <div class="kvs">
+          <div class="kv">
+            <div class="k">Probabilidade (0–1)</div>
+            <div class="v" id="prob">–</div>
+          </div>
+          <div class="kv">
+            <div class="k">Rótulo (>= threshold)</div>
+            <div class="v" id="label">–</div>
+          </div>
+        </div>
+        <p class="small" style="margin-top:.75rem">
+          <strong>Modelo:</strong> <span id="version">–</span>
+        </p>
+        <details style="margin-top:.5rem">
+          <summary>Ver resposta bruta (JSON)</summary>
+          <pre id="raw" class="small"></pre>
+        </details>
+        <div id="err" class="err" hidden></div>
+      </div>
+
+      <p class="footer">Docs da API <code>/docs</code> • Health <code>/health</code></p>
+    </div>
+  </div>
+
+  <script>
+    // 🔗 ajuste para a sua URL pública /predict
+    const API_URL = "https://clickbus-intelligence.onrender.com/predict";
+
+    const el = (id) => document.getElementById(id);
+    const btn = el("btn"), out = el("out"), prob = el("prob"), label = el("label"),
+          raw = el("raw"), version = el("version"), err = el("err");
+
+    function norm(v) { return (v ?? "").toString().trim().toLowerCase(); }
+
+    btn.addEventListener("click", async () => {
+      err.hidden = true; err.textContent = "";
+      out.hidden = false;
+
+      const payload = {
+        fk_contact: el("fk_contact").value.trim() || null,
+        place_origin_departure: norm(el("origin").value),
+        place_destination_departure: norm(el("dest").value),
+        fk_departure_ota_bus_company: norm(el("company").value)
+      };
+
+      if (!payload.place_origin_departure || !payload.place_destination_departure || !payload.fk_departure_ota_bus_company) {
+        err.hidden = false;
+        err.textContent = "Preencha origem, destino e viação.";
+        return;
+      }
+
+      btn.disabled = true; btn.textContent = "Calculando…";
+
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await res.json().catch(() => ({}));
+        raw.textContent = JSON.stringify(data, null, 2);
+
+        if (!res.ok) {
+          err.hidden = false;
+          err.textContent = `Erro ${res.status}: ${data.detail || res.statusText}`;
+          prob.textContent = "—";
+          label.textContent = "—";
+          version.textContent = "—";
+          return;
+        }
+
+        const p = Number(data.probability_round_trip ?? NaN);
+        const t = Number(el("threshold").value || 0.5);
+        prob.textContent = isFinite(p) ? p.toFixed(3) + `  (${(p*100).toFixed(1)}%)` : "—";
+        label.textContent = isFinite(p) ? (p >= t ? "1 (ida+volta)" : "0 (só ida)") : "—";
+        version.textContent = data.model_version ?? "n/a";
+      } catch (e) {
+        err.hidden = false;
+        err.textContent = `Falha na requisição: ${e}`;
+      } finally {
+        btn.disabled = false; btn.textContent = "Calcular Probabilidade";
+      }
+    });
+  </script>
+</body>
+</html>
